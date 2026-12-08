@@ -390,12 +390,12 @@ void Ps2Core::stepInstruction() {
                 gpr[rt] = (rd == 31) ? fcr31 : 0u;
             } else if (rs == 0x06 && rd == 31) {
                 fcr31 = gpr[rt];
-            } else if (rs == 0x08) { // BC1F (rt=0), BC1T (rt=1)
+            } else if (rs == 0x08) {
                 bool cond = (rt == 0) ? !fpuCond : fpuCond;
                 if (cond) {
                     nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
                 }
-            } else if (rs == 0x10) {
+            } else if (rs == 0x10) { // fmt = S
                 uint32_t fd = sa;
                 uint32_t fs = rd;
                 uint32_t ft = rt;
@@ -407,10 +407,18 @@ void Ps2Core::stepInstruction() {
                     case 0x02: fpr[fd] = floatToBits(a * b); break;
                     case 0x03: if (b != 0.0f) fpr[fd] = floatToBits(a / b); break;
                     case 0x06: fpr[fd] = fpr[fs]; break;
-                    case 0x32: fpuCond = (a == b); break; // C.EQ.S
-                    case 0x3C: fpuCond = (a < b);  break; // C.LT.S
-                    case 0x3E: fpuCond = (a <= b); break; // C.LE.S
+                    case 0x24: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(a)); break; // CVT.W.S
+                    case 0x32: fpuCond = (a == b); break;
+                    case 0x3C: fpuCond = (a < b);  break;
+                    case 0x3E: fpuCond = (a <= b); break;
                     default: break;
+                }
+            } else if (rs == 0x14) { // fmt = W (word integer -> float)
+                uint32_t fd = sa;
+                uint32_t fs = rd;
+                if (funct == 0x20) { // CVT.S.W
+                    int32_t iv = static_cast<int32_t>(fpr[fs]);
+                    fpr[fd] = floatToBits(static_cast<float>(iv));
                 }
             }
             break;
@@ -504,6 +512,7 @@ void Ps2Core::stepInstruction() {
 std::string Ps2Core::stepFrame() {
     frameCount++;
     intcStat ^= 0x1u;
+    vuKickCount++;
     clearGsFramebuffer((intcStat & 1u) ? 0xFF182438u : 0xFF101820u);
 
     int boxX = static_cast<int>((frameCount * 4) % (GS_W - 40));
@@ -518,6 +527,7 @@ std::string Ps2Core::stepFrame() {
     out << "Frame: " << frameCount
         << " | Inst: " << instCount
         << " | GIF: " << gifPacketCount
+        << " | VU: " << vuKickCount
         << " | PC: 0x" << std::hex << pc << std::dec
         << " | VK: " << (vulkanReady ? "OK" : "OFF")
         << " | Scale: " << settings.internalScale << "x"

@@ -54,6 +54,7 @@ private:
     uint64_t frameCount = 0;
     uint64_t instCount = 0;
     uint64_t gifPacketCount = 0;
+    uint64_t vuKickCount = 0;
     uint32_t padMask = 0;
     Ps2Settings settings;
     std::string loadedRomName = "Yok";
