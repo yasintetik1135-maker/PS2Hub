@@ -1,6 +1,7 @@
 #include "ps2_core.h"
 #include <vulkan/vulkan.h>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -16,6 +17,7 @@ Ps2Core::Ps2Core()
 
 void Ps2Core::clearGsFramebuffer(uint32_t rgba) {
     std::fill(gsFb.begin(), gsFb.end(), rgba);
+    gsDrawnPixels = 0;
 }
 
 void Ps2Core::drawGsRect(int x0, int y0, int w, int h, uint32_t rgba) {
@@ -26,6 +28,7 @@ void Ps2Core::drawGsRect(int x0, int y0, int w, int h, uint32_t rgba) {
     for (int y = yStart; y < yEnd; ++y) {
         for (int x = xStart; x < xEnd; ++x) {
             gsFb[static_cast<size_t>(y * GS_W + x)] = rgba;
+            gsDrawnPixels++;
         }
     }
     gifPacketCount++;
@@ -395,7 +398,7 @@ void Ps2Core::stepInstruction() {
                 if (cond) {
                     nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
                 }
-            } else if (rs == 0x10) { // fmt = S
+            } else if (rs == 0x10) {
                 uint32_t fd = sa;
                 uint32_t fs = rd;
                 uint32_t ft = rt;
@@ -406,17 +409,20 @@ void Ps2Core::stepInstruction() {
                     case 0x01: fpr[fd] = floatToBits(a - b); break;
                     case 0x02: fpr[fd] = floatToBits(a * b); break;
                     case 0x03: if (b != 0.0f) fpr[fd] = floatToBits(a / b); break;
+                    case 0x04: if (a >= 0.0f) fpr[fd] = floatToBits(std::sqrt(a)); break; // SQRT.S
+                    case 0x05: fpr[fd] = floatToBits(std::fabs(a)); break; // ABS.S
                     case 0x06: fpr[fd] = fpr[fs]; break;
-                    case 0x24: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(a)); break; // CVT.W.S
+                    case 0x07: fpr[fd] = floatToBits(-a); break; // NEG.S
+                    case 0x24: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(a)); break;
                     case 0x32: fpuCond = (a == b); break;
                     case 0x3C: fpuCond = (a < b);  break;
                     case 0x3E: fpuCond = (a <= b); break;
                     default: break;
                 }
-            } else if (rs == 0x14) { // fmt = W (word integer -> float)
+            } else if (rs == 0x14) {
                 uint32_t fd = sa;
                 uint32_t fs = rd;
-                if (funct == 0x20) { // CVT.S.W
+                if (funct == 0x20) {
                     int32_t iv = static_cast<int32_t>(fpr[fs]);
                     fpr[fd] = floatToBits(static_cast<float>(iv));
                 }
@@ -527,7 +533,7 @@ std::string Ps2Core::stepFrame() {
     out << "Frame: " << frameCount
         << " | Inst: " << instCount
         << " | GIF: " << gifPacketCount
-        << " | VU: " << vuKickCount
+        << " | Px: " << gsDrawnPixels
         << " | PC: 0x" << std::hex << pc << std::dec
         << " | VK: " << (vulkanReady ? "OK" : "OFF")
         << " | Scale: " << settings.internalScale << "x"
