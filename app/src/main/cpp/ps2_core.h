@@ -19,6 +19,7 @@ public:
     void setVirtualInput(uint32_t buttonMask, float lx, float ly);
     bool initVulkan(void* nativeWindowPtr);
     bool isVulkanReady() const;
+    bool presentFramebuffer(void* nativeWindowPtr);
     std::string stepFrame();
     std::string getStatus() const;
 

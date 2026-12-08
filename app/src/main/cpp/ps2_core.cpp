@@ -473,3 +473,25 @@ std::string Ps2Core::getStatus() const {
         << " | VK: " << (vulkanReady ? "Hazir" : "Hazir Degil");
     return out.str();
 }
+#include <android/native_window.h>
+
+bool Ps2Core::presentFramebuffer(void* nativeWindowPtr) {
+    if (!nativeWindowPtr) return false;
+    auto* win = static_cast<ANativeWindow*>(nativeWindowPtr);
+    ANativeWindow_setBuffersGeometry(win, GS_W, GS_H, WINDOW_FORMAT_RGBA_8888);
+
+    ANativeWindow_Buffer buf{};
+    if (ANativeWindow_lock(win, &buf, nullptr) != 0 || !buf.bits) {
+        return false;
+    }
+
+    uint32_t* dst = static_cast<uint32_t*>(buf.bits);
+    for (int y = 0; y < GS_H && y < buf.height; ++y) {
+        for (int x = 0; x < GS_W && x < buf.width; ++x) {
+            dst[y * buf.stride + x] = gsFb[static_cast<size_t>(y * GS_W + x)];
+        }
+    }
+
+    ANativeWindow_unlockAndPost(win);
+    return true;
+}
