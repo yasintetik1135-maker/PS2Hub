@@ -11,6 +11,7 @@ class MainActivity : AppCompatActivity() {
     private var fpsCap = 60
     private var vulkanEnabled = true
     private var frameGenEnabled = false
+    private var activeMask = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,14 +37,25 @@ class MainActivity : AppCompatActivity() {
         val listView = ListView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                320
+                280
             )
         }
 
         val btnToggleScale = Button(this).apply { text = "Cozunurluk: ${scale}x" }
         val btnToggleFps = Button(this).apply { text = "FPS Limiti: $fpsCap" }
         val btnStep = Button(this).apply { text = "1 Frame Calistir (MIPS Step)" }
-        val btnCross = Button(this).apply { text = "Sanal [X] Bas" }
+
+        val padRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val btnUp = Button(this).apply { text = "UP" }
+        val btnDown = Button(this).apply { text = "DN" }
+        val btnCross = Button(this).apply { text = "[X]" }
+        val btnCircle = Button(this).apply { text = "[O]" }
+        padRow.addView(btnUp)
+        padRow.addView(btnDown)
+        padRow.addView(btnCross)
+        padRow.addView(btnCircle)
 
         btnScan.setOnClickListener {
             val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
@@ -83,12 +95,28 @@ class MainActivity : AppCompatActivity() {
             NativeBridge.updateSettings(scale, fpsCap, vulkanEnabled, frameGenEnabled)
         }
 
-        btnStep.setOnClickListener {
+        btnUp.setOnClickListener {
+            activeMask = activeMask xor 1
+            NativeBridge.sendInput(activeMask, 0f, 1f)
+            statusText.text = NativeBridge.stepFrame()
+        }
+        btnDown.setOnClickListener {
+            activeMask = activeMask xor 2
+            NativeBridge.sendInput(activeMask, 0f, -1f)
+            statusText.text = NativeBridge.stepFrame()
+        }
+        btnCross.setOnClickListener {
+            activeMask = activeMask xor 4
+            NativeBridge.sendInput(activeMask, 0f, 0f)
+            statusText.text = NativeBridge.stepFrame()
+        }
+        btnCircle.setOnClickListener {
+            activeMask = activeMask xor 8
+            NativeBridge.sendInput(activeMask, 0f, 0f)
             statusText.text = NativeBridge.stepFrame()
         }
 
-        btnCross.setOnClickListener {
-            NativeBridge.sendInput(1, 0f, 0f)
+        btnStep.setOnClickListener {
             statusText.text = NativeBridge.stepFrame()
         }
 
@@ -98,8 +126,8 @@ class MainActivity : AppCompatActivity() {
         root.addView(listView)
         root.addView(btnToggleScale)
         root.addView(btnToggleFps)
+        root.addView(padRow)
         root.addView(btnStep)
-        root.addView(btnCross)
         setContentView(root)
     }
 }
