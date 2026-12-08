@@ -2,6 +2,8 @@ package com.yasintetik.ps2hub
 
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.widget.*
@@ -16,6 +18,18 @@ class MainActivity : AppCompatActivity() {
     private var activeMask = 0
     private var surfaceView: SurfaceView? = null
     private var surfaceReady = false
+    private var runningLoop = false
+    private val handler = Handler(Looper.getMainLooper())
+    private var statusViewRef: TextView? = null
+
+    private val loopRunnable = object : Runnable {
+        override fun run() {
+            if (!runningLoop) return
+            statusViewRef?.let { renderFrameAndPresent(it) }
+            val delayMs = (1000L / fpsCap.coerceIn(15, 120)).coerceAtLeast(8L)
+            handler.postDelayed(this, delayMs)
+        }
+    }
 
     private fun renderFrameAndPresent(statusText: TextView) {
         val info = NativeBridge.stepFrame()
@@ -45,6 +59,7 @@ class MainActivity : AppCompatActivity() {
             text = NativeBridge.getStatus()
             setPadding(0, 12, 0, 12)
         }
+        statusViewRef = statusText
 
         val sv = SurfaceView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -65,6 +80,8 @@ class MainActivity : AppCompatActivity() {
 
             override fun surfaceDestroyed(holder: SurfaceHolder) {
                 surfaceReady = false
+                runningLoop = false
+                handler.removeCallbacks(loopRunnable)
             }
         })
         surfaceView = sv
@@ -79,7 +96,8 @@ class MainActivity : AppCompatActivity() {
 
         val btnToggleScale = Button(this).apply { text = "Cozunurluk: ${scale}x" }
         val btnToggleFps = Button(this).apply { text = "FPS Limiti: $fpsCap" }
-        val btnStep = Button(this).apply { text = "1 Frame Calistir (MIPS + Surface)" }
+        val btnStep = Button(this).apply { text = "1 Frame Calistir" }
+        val btnToggleLoop = Button(this).apply { text = "Surekli Dongu: Kapali" }
 
         val padRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -156,6 +174,15 @@ class MainActivity : AppCompatActivity() {
             renderFrameAndPresent(statusText)
         }
 
+        btnToggleLoop.setOnClickListener {
+            runningLoop = !runningLoop
+            btnToggleLoop.text = if (runningLoop) "Surekli Dongu: Acik" else "Surekli Dongu: Kapali"
+            handler.removeCallbacks(loopRunnable)
+            if (runningLoop) {
+                handler.post(loopRunnable)
+            }
+        }
+
         root.addView(title)
         root.addView(statusText)
         root.addView(sv)
@@ -165,6 +192,13 @@ class MainActivity : AppCompatActivity() {
         root.addView(btnToggleFps)
         root.addView(padRow)
         root.addView(btnStep)
+        root.addView(btnToggleLoop)
         setContentView(root)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        runningLoop = false
+        handler.removeCallbacks(loopRunnable)
     }
 }
