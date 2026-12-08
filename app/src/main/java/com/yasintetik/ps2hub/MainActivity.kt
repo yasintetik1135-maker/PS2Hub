@@ -2,6 +2,8 @@ package com.yasintetik.ps2hub
 
 import android.os.Bundle
 import android.os.Environment
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 
@@ -12,6 +14,17 @@ class MainActivity : AppCompatActivity() {
     private var vulkanEnabled = true
     private var frameGenEnabled = false
     private var activeMask = 0
+    private var surfaceView: SurfaceView? = null
+    private var surfaceReady = false
+
+    private fun renderFrameAndPresent(statusText: TextView) {
+        val info = NativeBridge.stepFrame()
+        val sv = surfaceView
+        if (surfaceReady && sv != null && sv.holder.surface.isValid) {
+            NativeBridge.presentSurface(sv.holder.surface)
+        }
+        statusText.text = info
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,20 +43,43 @@ class MainActivity : AppCompatActivity() {
         }
         val statusText = TextView(this).apply {
             text = NativeBridge.getStatus()
-            setPadding(0, 12, 0, 16)
+            setPadding(0, 12, 0, 12)
         }
+
+        val sv = SurfaceView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                320
+            )
+        }
+        sv.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                surfaceReady = true
+                NativeBridge.initVulkan(holder.surface)
+                NativeBridge.presentSurface(holder.surface)
+            }
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                surfaceReady = holder.surface.isValid
+            }
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                surfaceReady = false
+            }
+        })
+        surfaceView = sv
 
         val btnScan = Button(this).apply { text = "Download icinde .iso / .bin Tara" }
         val listView = ListView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                280
+                220
             )
         }
 
         val btnToggleScale = Button(this).apply { text = "Cozunurluk: ${scale}x" }
         val btnToggleFps = Button(this).apply { text = "FPS Limiti: $fpsCap" }
-        val btnStep = Button(this).apply { text = "1 Frame Calistir (MIPS Step)" }
+        val btnStep = Button(this).apply { text = "1 Frame Calistir (MIPS + Surface)" }
 
         val padRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -98,30 +134,31 @@ class MainActivity : AppCompatActivity() {
         btnUp.setOnClickListener {
             activeMask = activeMask xor 1
             NativeBridge.sendInput(activeMask, 0f, 1f)
-            statusText.text = NativeBridge.stepFrame()
+            renderFrameAndPresent(statusText)
         }
         btnDown.setOnClickListener {
             activeMask = activeMask xor 2
             NativeBridge.sendInput(activeMask, 0f, -1f)
-            statusText.text = NativeBridge.stepFrame()
+            renderFrameAndPresent(statusText)
         }
         btnCross.setOnClickListener {
             activeMask = activeMask xor 4
             NativeBridge.sendInput(activeMask, 0f, 0f)
-            statusText.text = NativeBridge.stepFrame()
+            renderFrameAndPresent(statusText)
         }
         btnCircle.setOnClickListener {
             activeMask = activeMask xor 8
             NativeBridge.sendInput(activeMask, 0f, 0f)
-            statusText.text = NativeBridge.stepFrame()
+            renderFrameAndPresent(statusText)
         }
 
         btnStep.setOnClickListener {
-            statusText.text = NativeBridge.stepFrame()
+            renderFrameAndPresent(statusText)
         }
 
         root.addView(title)
         root.addView(statusText)
+        root.addView(sv)
         root.addView(btnScan)
         root.addView(listView)
         root.addView(btnToggleScale)
