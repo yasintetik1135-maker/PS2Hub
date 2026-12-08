@@ -83,6 +83,15 @@ void Ps2Core::processGifPacket(uint32_t gifTagLo, uint32_t gifTagHi) {
     }
 }
 
+void Ps2Core::kickDmaChannel(uint32_t channel, uint32_t qwc) {
+    dmaTransferCount++;
+    dmacStat |= (1u << (channel & 0xFu));
+    intcStat |= 0x2u; // DMAC interrupt bit
+    if (channel == 2u) { // GIF channel
+        processGifPacket(qwc ? qwc : 1u, 0x10000000u);
+    }
+}
+
 bool Ps2Core::scanAndLoadElfInBuffer(const std::string& buf, uint32_t& outEntry, uint32_t& outLoadedSegs) {
     outLoadedSegs = 0;
     if (buf.size() < 0x34) return false;
@@ -432,7 +441,7 @@ void Ps2Core::stepInstruction() {
             }
             break;
         }
-        case 0x1C: { // SPECIAL2: MADD (0x00), MADDU (0x01), MSUB (0x04), MSUBU (0x05)
+        case 0x1C: {
             uint64_t acc = (static_cast<uint64_t>(hi) << 32) | static_cast<uint64_t>(lo);
             if (funct == 0x00) {
                 int64_t prod = static_cast<int64_t>(static_cast<int32_t>(gpr[rs])) *
@@ -500,24 +509,23 @@ void Ps2Core::stepInstruction() {
 
 std::string Ps2Core::stepFrame() {
     frameCount++;
-    intcStat ^= 0x1u;
+    intcStat ^= 0x1u; // VBlank toggle
     vuKickCount++;
+    kickDmaChannel(2u, 1u);
     clearGsFramebuffer((intcStat & 1u) ? 0xFF182438u : 0xFF101820u);
 
     int boxX = static_cast<int>((frameCount * 4) % (GS_W - 40));
     uint32_t boxColor = (padMask != 0) ? 0xFF22CC66u : 0xFF3388EEu;
     drawGsRect(boxX, 90, 40, 40, boxColor);
     drawGsHLine(0, GS_W - 1, 134, 0xFF44AAFFu);
-    processGifPacket(0x00000001u, 0x10000000u);
 
     for (int i = 0; i < 128; ++i) stepInstruction();
 
     std::ostringstream out;
     out << "Frame: " << frameCount
         << " | Inst: " << instCount
+        << " | DMA: " << dmaTransferCount
         << " | GIF: " << gifPacketCount
-        << " | Tag: " << gifTagCount
-        << " | Px: " << gsDrawnPixels
         << " | PC: 0x" << std::hex << pc << std::dec
         << " | VK: " << (vulkanReady ? "OK" : "OFF")
         << " | Scale: " << settings.internalScale << "x"

@@ -35,6 +35,7 @@ private:
     void drawGsRect(int x0, int y0, int w, int h, uint32_t rgba);
     void drawGsHLine(int x0, int x1, int y, uint32_t rgba);
     void processGifPacket(uint32_t gifTagLo, uint32_t gifTagHi);
+    void kickDmaChannel(uint32_t channel, uint32_t qwc);
     std::string parseSystemCnfFromIso(const std::string& path) const;
     bool scanAndLoadElfInBuffer(const std::string& buf, uint32_t& outEntry, uint32_t& outLoadedSegs);
 
@@ -54,11 +55,13 @@ private:
     uint32_t lo = 0;
     uint32_t pc = 0xBFC00000;
     uint32_t intcStat = 0;
+    uint32_t dmacStat = 0;
     uint64_t frameCount = 0;
     uint64_t instCount = 0;
     uint64_t gifPacketCount = 0;
     uint64_t gifTagCount = 0;
     uint64_t vuKickCount = 0;
+    uint64_t dmaTransferCount = 0;
     uint64_t gsDrawnPixels = 0;
     uint32_t padMask = 0;
     Ps2Settings settings;
