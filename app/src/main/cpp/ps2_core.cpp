@@ -60,6 +60,17 @@ void Ps2Core::drawGsRect(int x0, int y0, int w, int h, uint32_t rgba) {
     gifPacketCount++;
 }
 
+void Ps2Core::drawGsHLine(int x0, int x1, int y, uint32_t rgba) {
+    if (y < 0 || y >= GS_H) return;
+    int start = std::max(0, std::min(x0, x1));
+    int end = std::min(GS_W - 1, std::max(x0, x1));
+    for (int x = start; x <= end; ++x) {
+        gsFb[static_cast<size_t>(y * GS_W + x)] = rgba;
+        gsDrawnPixels++;
+    }
+    gifPacketCount++;
+}
+
 bool Ps2Core::scanAndLoadElfInBuffer(const std::string& buf, uint32_t& outEntry, uint32_t& outLoadedSegs) {
     outLoadedSegs = 0;
     if (buf.size() < 0x34) return false;
@@ -432,6 +443,7 @@ std::string Ps2Core::stepFrame() {
     int boxX = static_cast<int>((frameCount * 4) % (GS_W - 40));
     uint32_t boxColor = (padMask != 0) ? 0xFF22CC66u : 0xFF3388EEu;
     drawGsRect(boxX, 90, 40, 40, boxColor);
+    drawGsHLine(0, GS_W - 1, 134, 0xFF44AAFFu);
 
     for (int i = 0; i < 128; ++i) stepInstruction();
 

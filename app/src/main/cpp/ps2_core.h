@@ -32,6 +32,7 @@ private:
     void stepInstruction();
     void clearGsFramebuffer(uint32_t rgba);
     void drawGsRect(int x0, int y0, int w, int h, uint32_t rgba);
+    void drawGsHLine(int x0, int x1, int y, uint32_t rgba);
     std::string parseSystemCnfFromIso(const std::string& path) const;
     bool scanAndLoadElfInBuffer(const std::string& buf, uint32_t& outEntry, uint32_t& outLoadedSegs);
 
