@@ -46,6 +46,7 @@ private:
     uint32_t cop0[32]{};            // COP0 system control registers
     uint32_t fpr[32]{};             // COP1 / FPU raw 32-bit registers
     uint32_t fcr31 = 0;             // FPU control/status register
+    bool fpuCond = false;           // FPU condition flag for BC1F/BC1T
     uint32_t hi = 0;
     uint32_t lo = 0;
     uint32_t pc = 0xBFC00000;       // MIPS reset vector

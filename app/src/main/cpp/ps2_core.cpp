@@ -390,18 +390,26 @@ void Ps2Core::stepInstruction() {
                 gpr[rt] = (rd == 31) ? fcr31 : 0u;
             } else if (rs == 0x06 && rd == 31) {
                 fcr31 = gpr[rt];
-            } else if (rs == 0x10) { // fmt = S (single float)
+            } else if (rs == 0x08) { // BC1F (rt=0), BC1T (rt=1)
+                bool cond = (rt == 0) ? !fpuCond : fpuCond;
+                if (cond) {
+                    nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
+                }
+            } else if (rs == 0x10) {
                 uint32_t fd = sa;
                 uint32_t fs = rd;
                 uint32_t ft = rt;
                 float a = bitsToFloat(fpr[fs]);
                 float b = bitsToFloat(fpr[ft]);
                 switch (funct) {
-                    case 0x00: fpr[fd] = floatToBits(a + b); break; // ADD.S
-                    case 0x01: fpr[fd] = floatToBits(a - b); break; // SUB.S
-                    case 0x02: fpr[fd] = floatToBits(a * b); break; // MUL.S
-                    case 0x03: if (b != 0.0f) fpr[fd] = floatToBits(a / b); break; // DIV.S
-                    case 0x06: fpr[fd] = fpr[fs]; break; // MOV.S
+                    case 0x00: fpr[fd] = floatToBits(a + b); break;
+                    case 0x01: fpr[fd] = floatToBits(a - b); break;
+                    case 0x02: fpr[fd] = floatToBits(a * b); break;
+                    case 0x03: if (b != 0.0f) fpr[fd] = floatToBits(a / b); break;
+                    case 0x06: fpr[fd] = fpr[fs]; break;
+                    case 0x32: fpuCond = (a == b); break; // C.EQ.S
+                    case 0x3C: fpuCond = (a < b);  break; // C.LT.S
+                    case 0x3E: fpuCond = (a <= b); break; // C.LE.S
                     default: break;
                 }
             }
