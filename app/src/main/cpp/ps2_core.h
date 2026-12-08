@@ -17,30 +17,43 @@ public:
     bool loadGameImage(const std::string& path);
     void setSettings(const Ps2Settings& s);
     void setVirtualInput(uint32_t buttonMask, float lx, float ly);
+    bool initVulkan(void* nativeWindowPtr);
+    bool isVulkanReady() const;
     std::string stepFrame();
     std::string getStatus() const;
 
 private:
+    uint8_t read8(uint32_t addr) const;
+    uint16_t read16(uint32_t addr) const;
     uint32_t read32(uint32_t addr) const;
+    void write8(uint32_t addr, uint8_t val);
+    void write16(uint32_t addr, uint16_t val);
     void write32(uint32_t addr, uint32_t val);
     void stepInstruction();
+    void clearGsFramebuffer(uint32_t rgba);
+    void drawGsRect(int x0, int y0, int w, int h, uint32_t rgba);
     std::string parseSystemCnfFromIso(const std::string& path) const;
 
+    static constexpr int GS_W = 320;
+    static constexpr int GS_H = 240;
+
     std::vector<uint8_t> eeRam;     // 32 MB Emotion Engine RAM
+    std::vector<uint8_t> iopRam;    // 2 MB I/O Processor RAM
     std::vector<uint8_t> biosRom;   // BIOS image
+    std::vector<uint32_t> gsFb;     // 320x240 RGBA framebuffer
     uint32_t gpr[32]{};             // MIPS R5900 general purpose registers
+    uint32_t cop0[32]{};            // COP0 system control registers
     uint32_t hi = 0;
     uint32_t lo = 0;
     uint32_t pc = 0xBFC00000;       // MIPS reset vector
+    uint32_t intcStat = 0;
     uint64_t frameCount = 0;
     uint64_t instCount = 0;
+    uint64_t gifPacketCount = 0;
     uint32_t padMask = 0;
     Ps2Settings settings;
     std::string loadedRomName = "Yok";
     std::string bootExecutable = "Bilinmiyor";
     bool biosLoaded = false;
-};
-    bool initVulkan(void* nativeWindowPtr);
-    bool isVulkanReady() const;
-private:
     bool vulkanReady = false;
+};
