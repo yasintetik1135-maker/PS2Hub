@@ -33,6 +33,29 @@ static uint32_t floatToBits(float f) {
     return v;
 }
 
+static uint32_t countLeadingBits(uint32_t val, uint32_t targetBit) {
+    uint32_t cnt = 0;
+    for (int i = 31; i >= 0; --i) {
+        if (((val >> i) & 1u) == targetBit) {
+            cnt++;
+        } else {
+            break;
+        }
+    }
+    return cnt;
+}
+
+static uint32_t blendRgba(uint32_t dst, uint32_t src) {
+    uint32_t alpha = (src >> 24) & 0xFFu;
+    if (alpha >= 0xFFu) return src;
+    if (alpha == 0x00u) return dst;
+    uint32_t inv = 255u - alpha;
+    uint32_t r = (((src & 0xFFu) * alpha) + ((dst & 0xFFu) * inv)) / 255u;
+    uint32_t g = ((((src >> 8) & 0xFFu) * alpha) + (((dst >> 8) & 0xFFu) * inv)) / 255u;
+    uint32_t b = ((((src >> 16) & 0xFFu) * alpha) + (((dst >> 16) & 0xFFu) * inv)) / 255u;
+    return (0xFFu << 24) | (b << 16) | (g << 8) | r;
+}
+
 Ps2Core::Ps2Core()
     : eeRam(32 * 1024 * 1024, 0),
       iopRam(2 * 1024 * 1024, 0),
@@ -54,7 +77,8 @@ void Ps2Core::drawGsRect(int x0, int y0, int w, int h, uint32_t rgba) {
     int yEnd = std::min(GS_H, y0 + h);
     for (int y = yStart; y < yEnd; ++y) {
         for (int x = xStart; x < xEnd; ++x) {
-            gsFb[static_cast<size_t>(y * GS_W + x)] = rgba;
+            size_t idx = static_cast<size_t>(y * GS_W + x);
+            gsFb[idx] = blendRgba(gsFb[idx], rgba);
             gsDrawnPixels++;
         }
     }
@@ -66,7 +90,8 @@ void Ps2Core::drawGsHLine(int x0, int x1, int y, uint32_t rgba) {
     int start = std::max(0, std::min(x0, x1));
     int end = std::min(GS_W - 1, std::max(x0, x1));
     for (int x = start; x <= end; ++x) {
-        gsFb[static_cast<size_t>(y * GS_W + x)] = rgba;
+        size_t idx = static_cast<size_t>(y * GS_W + x);
+        gsFb[idx] = blendRgba(gsFb[idx], rgba);
         gsDrawnPixels++;
     }
     gifPacketCount++;
@@ -404,9 +429,9 @@ void Ps2Core::stepInstruction() {
         case 0x10:
             if (rs == 0x00 && rt != 0) gpr[rt] = cop0[rd];
             else if (rs == 0x04) cop0[rd] = gpr[rt];
-            else if (rs == 0x18 && funct == 0x18) { // ERET
+            else if (rs == 0x18 && funct == 0x18) {
                 nextPc = cop0[14];
-                cop0[12] &= ~0x2u; // clear EXL
+                cop0[12] &= ~0x2u;
             }
             break;
         case 0x11: {
@@ -481,6 +506,10 @@ void Ps2Core::stepInstruction() {
                 lo = static_cast<uint32_t>(acc & 0xFFFFFFFFULL);
                 hi = static_cast<uint32_t>((acc >> 32) & 0xFFFFFFFFULL);
                 if (rd != 0) gpr[rd] = lo;
+            } else if (funct == 0x20 && rd != 0) {
+                gpr[rd] = countLeadingBits(gpr[rs], 0u); // CLZ
+            } else if (funct == 0x21 && rd != 0) {
+                gpr[rd] = countLeadingBits(gpr[rs], 1u); // CLO
             }
             break;
         }
@@ -523,14 +552,14 @@ std::string Ps2Core::stepFrame() {
     frameCount++;
     intcStat ^= 0x1u;
     vuKickCount++;
-    spuSampleCount += 735; // ~44.1 kHz / 60 fps sample step
+    spuSampleCount += 735;
     kickDmaChannel(2u, 1u);
     clearGsFramebuffer((intcStat & 1u) ? 0xFF182438u : 0xFF101820u);
 
     int boxX = static_cast<int>((frameCount * 4) % (GS_W - 40));
-    uint32_t boxColor = (padMask != 0) ? 0xFF22CC66u : 0xFF3388EEu;
+    uint32_t boxColor = (padMask != 0) ? 0xAA22CC66u : 0xCC3388EEu;
     drawGsRect(boxX, 90, 40, 40, boxColor);
-    drawGsHLine(0, GS_W - 1, 134, 0xFF44AAFFu);
+    drawGsHLine(0, GS_W - 1, 134, 0xCC44AAFFu);
 
     for (int i = 0; i < 128; ++i) stepInstruction();
 
