@@ -1,5 +1,6 @@
 #include "ps2_core.h"
 #include <vulkan/vulkan.h>
+#include <android/native_window.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -69,6 +70,17 @@ void Ps2Core::drawGsHLine(int x0, int x1, int y, uint32_t rgba) {
         gsDrawnPixels++;
     }
     gifPacketCount++;
+}
+
+void Ps2Core::processGifPacket(uint32_t gifTagLo, uint32_t gifTagHi) {
+    uint32_t nloop = gifTagLo & 0x7FFFu;
+    uint32_t flg = (gifTagHi >> 26) & 0x3u;
+    uint32_t nreg = (gifTagHi >> 28) & 0xFu;
+    if (nreg == 0) nreg = 16;
+    gifTagCount++;
+    if (nloop > 0 && flg <= 2u) {
+        gifPacketCount += std::min<uint32_t>(nloop, 64u);
+    }
 }
 
 bool Ps2Core::scanAndLoadElfInBuffer(const std::string& buf, uint32_t& outEntry, uint32_t& outLoadedSegs) {
@@ -216,6 +228,27 @@ bool Ps2Core::initVulkan(void* nativeWindowPtr) {
 }
 
 bool Ps2Core::isVulkanReady() const { return vulkanReady; }
+
+bool Ps2Core::presentFramebuffer(void* nativeWindowPtr) {
+    if (!nativeWindowPtr) return false;
+    auto* win = static_cast<ANativeWindow*>(nativeWindowPtr);
+    ANativeWindow_setBuffersGeometry(win, GS_W, GS_H, WINDOW_FORMAT_RGBA_8888);
+
+    ANativeWindow_Buffer buf{};
+    if (ANativeWindow_lock(win, &buf, nullptr) != 0 || !buf.bits) {
+        return false;
+    }
+
+    uint32_t* dst = static_cast<uint32_t*>(buf.bits);
+    for (int y = 0; y < GS_H && y < buf.height; ++y) {
+        for (int x = 0; x < GS_W && x < buf.width; ++x) {
+            dst[y * buf.stride + x] = gsFb[static_cast<size_t>(y * GS_W + x)];
+        }
+    }
+
+    ANativeWindow_unlockAndPost(win);
+    return true;
+}
 
 uint8_t Ps2Core::read8(uint32_t addr) const {
     if (addr >= 0x1C000000u && addr < 0x1C200000u) {
@@ -399,6 +432,37 @@ void Ps2Core::stepInstruction() {
             }
             break;
         }
+        case 0x1C: { // SPECIAL2: MADD (0x00), MADDU (0x01), MSUB (0x04), MSUBU (0x05)
+            uint64_t acc = (static_cast<uint64_t>(hi) << 32) | static_cast<uint64_t>(lo);
+            if (funct == 0x00) {
+                int64_t prod = static_cast<int64_t>(static_cast<int32_t>(gpr[rs])) *
+                               static_cast<int64_t>(static_cast<int32_t>(gpr[rt]));
+                acc = static_cast<uint64_t>(static_cast<int64_t>(acc) + prod);
+                lo = static_cast<uint32_t>(acc & 0xFFFFFFFFULL);
+                hi = static_cast<uint32_t>((acc >> 32) & 0xFFFFFFFFULL);
+                if (rd != 0) gpr[rd] = lo;
+            } else if (funct == 0x01) {
+                uint64_t prod = static_cast<uint64_t>(gpr[rs]) * static_cast<uint64_t>(gpr[rt]);
+                acc += prod;
+                lo = static_cast<uint32_t>(acc & 0xFFFFFFFFULL);
+                hi = static_cast<uint32_t>((acc >> 32) & 0xFFFFFFFFULL);
+                if (rd != 0) gpr[rd] = lo;
+            } else if (funct == 0x04) {
+                int64_t prod = static_cast<int64_t>(static_cast<int32_t>(gpr[rs])) *
+                               static_cast<int64_t>(static_cast<int32_t>(gpr[rt]));
+                acc = static_cast<uint64_t>(static_cast<int64_t>(acc) - prod);
+                lo = static_cast<uint32_t>(acc & 0xFFFFFFFFULL);
+                hi = static_cast<uint32_t>((acc >> 32) & 0xFFFFFFFFULL);
+                if (rd != 0) gpr[rd] = lo;
+            } else if (funct == 0x05) {
+                uint64_t prod = static_cast<uint64_t>(gpr[rs]) * static_cast<uint64_t>(gpr[rt]);
+                acc -= prod;
+                lo = static_cast<uint32_t>(acc & 0xFFFFFFFFULL);
+                hi = static_cast<uint32_t>((acc >> 32) & 0xFFFFFFFFULL);
+                if (rd != 0) gpr[rd] = lo;
+            }
+            break;
+        }
         case 0x20: if (rt != 0) gpr[rt] = static_cast<uint32_t>(static_cast<int8_t>(read8(effAddr))); break;
         case 0x21: if (rt != 0) gpr[rt] = static_cast<uint32_t>(static_cast<int16_t>(read16(effAddr))); break;
         case 0x22: if (rt != 0) {
@@ -444,6 +508,7 @@ std::string Ps2Core::stepFrame() {
     uint32_t boxColor = (padMask != 0) ? 0xFF22CC66u : 0xFF3388EEu;
     drawGsRect(boxX, 90, 40, 40, boxColor);
     drawGsHLine(0, GS_W - 1, 134, 0xFF44AAFFu);
+    processGifPacket(0x00000001u, 0x10000000u);
 
     for (int i = 0; i < 128; ++i) stepInstruction();
 
@@ -451,6 +516,7 @@ std::string Ps2Core::stepFrame() {
     out << "Frame: " << frameCount
         << " | Inst: " << instCount
         << " | GIF: " << gifPacketCount
+        << " | Tag: " << gifTagCount
         << " | Px: " << gsDrawnPixels
         << " | PC: 0x" << std::hex << pc << std::dec
         << " | VK: " << (vulkanReady ? "OK" : "OFF")
@@ -472,26 +538,4 @@ std::string Ps2Core::getStatus() const {
     out << " | " << bootExecutable
         << " | VK: " << (vulkanReady ? "Hazir" : "Hazir Degil");
     return out.str();
-}
-#include <android/native_window.h>
-
-bool Ps2Core::presentFramebuffer(void* nativeWindowPtr) {
-    if (!nativeWindowPtr) return false;
-    auto* win = static_cast<ANativeWindow*>(nativeWindowPtr);
-    ANativeWindow_setBuffersGeometry(win, GS_W, GS_H, WINDOW_FORMAT_RGBA_8888);
-
-    ANativeWindow_Buffer buf{};
-    if (ANativeWindow_lock(win, &buf, nullptr) != 0 || !buf.bits) {
-        return false;
-    }
-
-    uint32_t* dst = static_cast<uint32_t*>(buf.bits);
-    for (int y = 0; y < GS_H && y < buf.height; ++y) {
-        for (int x = 0; x < GS_W && x < buf.width; ++x) {
-            dst[y * buf.stride + x] = gsFb[static_cast<size_t>(y * GS_W + x)];
-        }
-    }
-
-    ANativeWindow_unlockAndPost(win);
-    return true;
 }
