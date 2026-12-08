@@ -34,13 +34,17 @@ void Ps2Core::drawGsRect(int x0, int y0, int w, int h, uint32_t rgba) {
     gifPacketCount++;
 }
 
-bool Ps2Core::hasElfMagicInBuffer(const std::string& buf) const {
-    if (buf.size() < 4) return false;
-    for (size_t i = 0; i + 3 < buf.size(); ++i) {
+bool Ps2Core::scanElfInBuffer(const std::string& buf, uint32_t& outEntry) const {
+    if (buf.size() < 0x1C) return false;
+    for (size_t i = 0; i + 0x1B < buf.size(); ++i) {
         if (static_cast<uint8_t>(buf[i]) == 0x7Fu &&
             buf[i + 1] == 'E' &&
             buf[i + 2] == 'L' &&
             buf[i + 3] == 'F') {
+            outEntry = static_cast<uint32_t>(static_cast<uint8_t>(buf[i + 0x18])) |
+                       (static_cast<uint32_t>(static_cast<uint8_t>(buf[i + 0x19])) << 8) |
+                       (static_cast<uint32_t>(static_cast<uint8_t>(buf[i + 0x1A])) << 16) |
+                       (static_cast<uint32_t>(static_cast<uint8_t>(buf[i + 0x1B])) << 24);
             return true;
         }
     }
@@ -90,6 +94,8 @@ bool Ps2Core::loadGameImage(const std::string& path) {
     auto pos = path.find_last_of("/\\");
     loadedRomName = (pos == std::string::npos) ? path : path.substr(pos + 1);
     bootExecutable = parseSystemCnfFromIso(path);
+    elfDetected = false;
+    elfEntry = 0;
 
     std::ifstream file(path, std::ios::binary);
     if (file.is_open()) {
@@ -99,7 +105,7 @@ bool Ps2Core::loadGameImage(const std::string& path) {
         std::streamsize got = file.gcount();
         if (got > 0) {
             buf.resize(static_cast<size_t>(got));
-            elfDetected = hasElfMagicInBuffer(buf);
+            elfDetected = scanElfInBuffer(buf, elfEntry);
         }
     }
     return !loadedRomName.empty();
@@ -409,10 +415,14 @@ void Ps2Core::stepInstruction() {
                     case 0x01: fpr[fd] = floatToBits(a - b); break;
                     case 0x02: fpr[fd] = floatToBits(a * b); break;
                     case 0x03: if (b != 0.0f) fpr[fd] = floatToBits(a / b); break;
-                    case 0x04: if (a >= 0.0f) fpr[fd] = floatToBits(std::sqrt(a)); break; // SQRT.S
-                    case 0x05: fpr[fd] = floatToBits(std::fabs(a)); break; // ABS.S
+                    case 0x04: if (a >= 0.0f) fpr[fd] = floatToBits(std::sqrt(a)); break;
+                    case 0x05: fpr[fd] = floatToBits(std::fabs(a)); break;
                     case 0x06: fpr[fd] = fpr[fs]; break;
-                    case 0x07: fpr[fd] = floatToBits(-a); break; // NEG.S
+                    case 0x07: fpr[fd] = floatToBits(-a); break;
+                    case 0x0C: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(std::round(a))); break; // ROUND.W.S
+                    case 0x0D: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(std::trunc(a))); break; // TRUNC.W.S
+                    case 0x0E: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(std::ceil(a)));  break; // CEIL.W.S
+                    case 0x0F: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(std::floor(a))); break; // FLOOR.W.S
                     case 0x24: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(a)); break;
                     case 0x32: fpuCond = (a == b); break;
                     case 0x3C: fpuCond = (a < b);  break;
@@ -546,8 +556,11 @@ std::string Ps2Core::getStatus() const {
     std::ostringstream out;
     out << "BIOS: " << (biosLoaded ? "Yuklu" : "Yok")
         << " | Oyun: " << loadedRomName
-        << " | ELF: " << (elfDetected ? "Var" : "Yok")
-        << " | " << bootExecutable
+        << " | ELF: " << (elfDetected ? "Var" : "Yok");
+    if (elfDetected) {
+        out << " (0x" << std::hex << elfEntry << std::dec << ")";
+    }
+    out << " | " << bootExecutable
         << " | VK: " << (vulkanReady ? "Hazir" : "Hazir Degil");
     return out.str();
 }
