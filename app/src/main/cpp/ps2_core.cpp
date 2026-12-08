@@ -216,13 +216,13 @@ void Ps2Core::stepInstruction() {
                 case 0x03:
                     if (rd != 0) gpr[rd] = static_cast<uint32_t>(static_cast<int32_t>(gpr[rt]) >> sa);
                     break;
-                case 0x04: // SLLV
+                case 0x04:
                     if (rd != 0) gpr[rd] = gpr[rt] << (gpr[rs] & 0x1Fu);
                     break;
-                case 0x06: // SRLV
+                case 0x06:
                     if (rd != 0) gpr[rd] = gpr[rt] >> (gpr[rs] & 0x1Fu);
                     break;
-                case 0x07: // SRAV
+                case 0x07:
                     if (rd != 0) gpr[rd] = static_cast<uint32_t>(static_cast<int32_t>(gpr[rt]) >> (gpr[rs] & 0x1Fu));
                     break;
                 case 0x08:
@@ -287,10 +287,10 @@ void Ps2Core::stepInstruction() {
                 case 0x25:
                     if (rd != 0) gpr[rd] = gpr[rs] | gpr[rt];
                     break;
-                case 0x26: // XOR
+                case 0x26:
                     if (rd != 0) gpr[rd] = gpr[rs] ^ gpr[rt];
                     break;
-                case 0x27: // NOR
+                case 0x27:
                     if (rd != 0) gpr[rd] = ~(gpr[rs] | gpr[rt]);
                     break;
                 case 0x2A:
@@ -369,6 +369,18 @@ void Ps2Core::stepInstruction() {
             }
             break;
         }
+        case 0x11: { // COP1 (FPU): MFC1 (rs=0), MTC1 (rs=4), CFC1 (rs=2), CTC1 (rs=6)
+            if (rs == 0x00 && rt != 0) {
+                gpr[rt] = fpr[rd];
+            } else if (rs == 0x04) {
+                fpr[rd] = gpr[rt];
+            } else if (rs == 0x02 && rt != 0) {
+                gpr[rt] = (rd == 31) ? fcr31 : 0u;
+            } else if (rs == 0x06 && rd == 31) {
+                fcr31 = gpr[rt];
+            }
+            break;
+        }
         case 0x14:
             if (gpr[rs] == gpr[rt]) {
                 nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
@@ -440,6 +452,12 @@ void Ps2Core::stepInstruction() {
             write32(aligned, (word & ~mask) | ((gpr[rt] << shift) & mask));
             break;
         }
+        case 0x31: // LWC1
+            fpr[rt] = read32(effAddr);
+            break;
+        case 0x39: // SWC1
+            write32(effAddr, fpr[rt]);
+            break;
         default:
             break;
     }

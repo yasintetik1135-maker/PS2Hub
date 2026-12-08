@@ -44,6 +44,8 @@ private:
     std::vector<uint32_t> gsFb;     // 320x240 RGBA framebuffer
     uint32_t gpr[32]{};             // MIPS R5900 general purpose registers
     uint32_t cop0[32]{};            // COP0 system control registers
+    uint32_t fpr[32]{};             // COP1 / FPU raw 32-bit registers
+    uint32_t fcr31 = 0;             // FPU control/status register
     uint32_t hi = 0;
     uint32_t lo = 0;
     uint32_t pc = 0xBFC00000;       // MIPS reset vector
