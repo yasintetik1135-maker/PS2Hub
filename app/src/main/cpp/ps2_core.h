@@ -33,6 +33,7 @@ private:
     void clearGsFramebuffer(uint32_t rgba);
     void drawGsRect(int x0, int y0, int w, int h, uint32_t rgba);
     std::string parseSystemCnfFromIso(const std::string& path) const;
+    bool hasElfMagicInBuffer(const std::string& buf) const;
 
     static constexpr int GS_W = 320;
     static constexpr int GS_H = 240;
@@ -56,4 +57,5 @@ private:
     std::string bootExecutable = "Bilinmiyor";
     bool biosLoaded = false;
     bool vulkanReady = false;
+    bool elfDetected = false;
 };

@@ -31,6 +31,19 @@ void Ps2Core::drawGsRect(int x0, int y0, int w, int h, uint32_t rgba) {
     gifPacketCount++;
 }
 
+bool Ps2Core::hasElfMagicInBuffer(const std::string& buf) const {
+    if (buf.size() < 4) return false;
+    for (size_t i = 0; i + 3 < buf.size(); ++i) {
+        if (static_cast<uint8_t>(buf[i]) == 0x7Fu &&
+            buf[i + 1] == 'E' &&
+            buf[i + 2] == 'L' &&
+            buf[i + 3] == 'F') {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool Ps2Core::loadBios(const std::string& path) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file.is_open()) return false;
@@ -74,6 +87,18 @@ bool Ps2Core::loadGameImage(const std::string& path) {
     auto pos = path.find_last_of("/\\");
     loadedRomName = (pos == std::string::npos) ? path : path.substr(pos + 1);
     bootExecutable = parseSystemCnfFromIso(path);
+
+    std::ifstream file(path, std::ios::binary);
+    if (file.is_open()) {
+        const size_t scanLimit = 4 * 1024 * 1024;
+        std::string buf(scanLimit, '\0');
+        file.read(buf.data(), static_cast<std::streamsize>(scanLimit));
+        std::streamsize got = file.gcount();
+        if (got > 0) {
+            buf.resize(static_cast<size_t>(got));
+            elfDetected = hasElfMagicInBuffer(buf);
+        }
+    }
     return !loadedRomName.empty();
 }
 
@@ -191,6 +216,15 @@ void Ps2Core::stepInstruction() {
                 case 0x03:
                     if (rd != 0) gpr[rd] = static_cast<uint32_t>(static_cast<int32_t>(gpr[rt]) >> sa);
                     break;
+                case 0x04: // SLLV
+                    if (rd != 0) gpr[rd] = gpr[rt] << (gpr[rs] & 0x1Fu);
+                    break;
+                case 0x06: // SRLV
+                    if (rd != 0) gpr[rd] = gpr[rt] >> (gpr[rs] & 0x1Fu);
+                    break;
+                case 0x07: // SRAV
+                    if (rd != 0) gpr[rd] = static_cast<uint32_t>(static_cast<int32_t>(gpr[rt]) >> (gpr[rs] & 0x1Fu));
+                    break;
                 case 0x08:
                     nextPc = gpr[rs];
                     break;
@@ -253,6 +287,12 @@ void Ps2Core::stepInstruction() {
                 case 0x25:
                     if (rd != 0) gpr[rd] = gpr[rs] | gpr[rt];
                     break;
+                case 0x26: // XOR
+                    if (rd != 0) gpr[rd] = gpr[rs] ^ gpr[rt];
+                    break;
+                case 0x27: // NOR
+                    if (rd != 0) gpr[rd] = ~(gpr[rs] | gpr[rt]);
+                    break;
                 case 0x2A:
                     if (rd != 0) gpr[rd] = (static_cast<int32_t>(gpr[rs]) < static_cast<int32_t>(gpr[rt])) ? 1u : 0u;
                     break;
@@ -289,12 +329,12 @@ void Ps2Core::stepInstruction() {
                 nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
             }
             break;
-        case 0x06: // BLEZ
+        case 0x06:
             if (static_cast<int32_t>(gpr[rs]) <= 0) {
                 nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
             }
             break;
-        case 0x07: // BGTZ
+        case 0x07:
             if (static_cast<int32_t>(gpr[rs]) > 0) {
                 nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
             }
@@ -329,12 +369,12 @@ void Ps2Core::stepInstruction() {
             }
             break;
         }
-        case 0x14: // BEQL
+        case 0x14:
             if (gpr[rs] == gpr[rt]) {
                 nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
             }
             break;
-        case 0x15: // BNEL
+        case 0x15:
             if (gpr[rs] != gpr[rt]) {
                 nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
             }
@@ -438,6 +478,7 @@ std::string Ps2Core::getStatus() const {
     std::ostringstream out;
     out << "BIOS: " << (biosLoaded ? "Yuklu" : "Yok")
         << " | Oyun: " << loadedRomName
+        << " | ELF: " << (elfDetected ? "Var" : "Yok")
         << " | " << bootExecutable
         << " | VK: " << (vulkanReady ? "Hazir" : "Hazir Degil");
     return out.str();
