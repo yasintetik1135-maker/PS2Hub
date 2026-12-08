@@ -6,6 +6,32 @@
 #include <fstream>
 #include <sstream>
 
+static uint32_t rdLe32(const std::string& buf, size_t off) {
+    if (off + 3 >= buf.size()) return 0;
+    return static_cast<uint32_t>(static_cast<uint8_t>(buf[off])) |
+           (static_cast<uint32_t>(static_cast<uint8_t>(buf[off + 1])) << 8) |
+           (static_cast<uint32_t>(static_cast<uint8_t>(buf[off + 2])) << 16) |
+           (static_cast<uint32_t>(static_cast<uint8_t>(buf[off + 3])) << 24);
+}
+
+static uint16_t rdLe16(const std::string& buf, size_t off) {
+    if (off + 1 >= buf.size()) return 0;
+    return static_cast<uint16_t>(static_cast<uint8_t>(buf[off])) |
+           (static_cast<uint16_t>(static_cast<uint8_t>(buf[off + 1])) << 8);
+}
+
+static float bitsToFloat(uint32_t v) {
+    float f = 0.0f;
+    std::memcpy(&f, &v, sizeof(float));
+    return f;
+}
+
+static uint32_t floatToBits(float f) {
+    uint32_t v = 0;
+    std::memcpy(&v, &f, sizeof(float));
+    return v;
+}
+
 Ps2Core::Ps2Core()
     : eeRam(32 * 1024 * 1024, 0),
       iopRam(2 * 1024 * 1024, 0),
@@ -34,17 +60,43 @@ void Ps2Core::drawGsRect(int x0, int y0, int w, int h, uint32_t rgba) {
     gifPacketCount++;
 }
 
-bool Ps2Core::scanElfInBuffer(const std::string& buf, uint32_t& outEntry) const {
-    if (buf.size() < 0x1C) return false;
-    for (size_t i = 0; i + 0x1B < buf.size(); ++i) {
+bool Ps2Core::scanAndLoadElfInBuffer(const std::string& buf, uint32_t& outEntry, uint32_t& outLoadedSegs) {
+    outLoadedSegs = 0;
+    if (buf.size() < 0x34) return false;
+
+    for (size_t i = 0; i + 0x33 < buf.size(); ++i) {
         if (static_cast<uint8_t>(buf[i]) == 0x7Fu &&
             buf[i + 1] == 'E' &&
             buf[i + 2] == 'L' &&
             buf[i + 3] == 'F') {
-            outEntry = static_cast<uint32_t>(static_cast<uint8_t>(buf[i + 0x18])) |
-                       (static_cast<uint32_t>(static_cast<uint8_t>(buf[i + 0x19])) << 8) |
-                       (static_cast<uint32_t>(static_cast<uint8_t>(buf[i + 0x1A])) << 16) |
-                       (static_cast<uint32_t>(static_cast<uint8_t>(buf[i + 0x1B])) << 24);
+            outEntry = rdLe32(buf, i + 0x18);
+            uint32_t phOff = rdLe32(buf, i + 0x1C);
+            uint16_t phEntSize = rdLe16(buf, i + 0x2A);
+            uint16_t phNum = rdLe16(buf, i + 0x2C);
+            if (phEntSize == 0) phEntSize = 32;
+
+            size_t tableStart = i + static_cast<size_t>(phOff);
+            for (uint16_t p = 0; p < phNum; ++p) {
+                size_t entOff = tableStart + static_cast<size_t>(p) * phEntSize;
+                if (entOff + 0x18 > buf.size()) break;
+                uint32_t pType = rdLe32(buf, entOff + 0x00);
+                uint32_t pOffset = rdLe32(buf, entOff + 0x04);
+                uint32_t pVaddr = rdLe32(buf, entOff + 0x08);
+                uint32_t pFilesz = rdLe32(buf, entOff + 0x10);
+
+                if (pType == 1u && pFilesz > 0) {
+                    size_t srcOff = i + static_cast<size_t>(pOffset);
+                    if (srcOff < buf.size()) {
+                        size_t avail = std::min<size_t>(pFilesz, buf.size() - srcOff);
+                        uint32_t dstPhys = pVaddr & 0x01FFFFFFu;
+                        if (dstPhys < eeRam.size()) {
+                            size_t copySz = std::min<size_t>(avail, eeRam.size() - dstPhys);
+                            std::memcpy(eeRam.data() + dstPhys, buf.data() + srcOff, copySz);
+                            outLoadedSegs++;
+                        }
+                    }
+                }
+            }
             return true;
         }
     }
@@ -96,6 +148,7 @@ bool Ps2Core::loadGameImage(const std::string& path) {
     bootExecutable = parseSystemCnfFromIso(path);
     elfDetected = false;
     elfEntry = 0;
+    elfLoadedSegments = 0;
 
     std::ifstream file(path, std::ios::binary);
     if (file.is_open()) {
@@ -105,19 +158,19 @@ bool Ps2Core::loadGameImage(const std::string& path) {
         std::streamsize got = file.gcount();
         if (got > 0) {
             buf.resize(static_cast<size_t>(got));
-            elfDetected = scanElfInBuffer(buf, elfEntry);
+            elfDetected = scanAndLoadElfInBuffer(buf, elfEntry, elfLoadedSegments);
+            if (elfDetected && elfEntry != 0) {
+                pc = elfEntry;
+            }
         }
     }
     return !loadedRomName.empty();
 }
 
-void Ps2Core::setSettings(const Ps2Settings& s) {
-    settings = s;
-}
+void Ps2Core::setSettings(const Ps2Settings& s) { settings = s; }
 
 void Ps2Core::setVirtualInput(uint32_t buttonMask, float lx, float ly) {
-    (void)lx;
-    (void)ly;
+    (void)lx; (void)ly;
     padMask = buttonMask;
 }
 
@@ -151,9 +204,7 @@ bool Ps2Core::initVulkan(void* nativeWindowPtr) {
     return false;
 }
 
-bool Ps2Core::isVulkanReady() const {
-    return vulkanReady;
-}
+bool Ps2Core::isVulkanReady() const { return vulkanReady; }
 
 uint8_t Ps2Core::read8(uint32_t addr) const {
     if (addr >= 0x1C000000u && addr < 0x1C200000u) {
@@ -198,18 +249,6 @@ void Ps2Core::write32(uint32_t addr, uint32_t val) {
     write8(addr + 3, static_cast<uint8_t>((val >> 24) & 0xFFu));
 }
 
-static float bitsToFloat(uint32_t v) {
-    float f = 0.0f;
-    std::memcpy(&f, &v, sizeof(float));
-    return f;
-}
-
-static uint32_t floatToBits(float f) {
-    uint32_t v = 0;
-    std::memcpy(&v, &f, sizeof(float));
-    return v;
-}
-
 void Ps2Core::stepInstruction() {
     uint32_t op = read32(pc);
     uint32_t opcode = (op >> 26) & 0x3Fu;
@@ -228,43 +267,18 @@ void Ps2Core::stepInstruction() {
     switch (opcode) {
         case 0x00: {
             switch (funct) {
-                case 0x00:
-                    if (rd != 0) gpr[rd] = gpr[rt] << sa;
-                    break;
-                case 0x02:
-                    if (rd != 0) gpr[rd] = gpr[rt] >> sa;
-                    break;
-                case 0x03:
-                    if (rd != 0) gpr[rd] = static_cast<uint32_t>(static_cast<int32_t>(gpr[rt]) >> sa);
-                    break;
-                case 0x04:
-                    if (rd != 0) gpr[rd] = gpr[rt] << (gpr[rs] & 0x1Fu);
-                    break;
-                case 0x06:
-                    if (rd != 0) gpr[rd] = gpr[rt] >> (gpr[rs] & 0x1Fu);
-                    break;
-                case 0x07:
-                    if (rd != 0) gpr[rd] = static_cast<uint32_t>(static_cast<int32_t>(gpr[rt]) >> (gpr[rs] & 0x1Fu));
-                    break;
-                case 0x08:
-                    nextPc = gpr[rs];
-                    break;
-                case 0x09:
-                    if (rd != 0) gpr[rd] = nextPc + 4;
-                    nextPc = gpr[rs];
-                    break;
-                case 0x10:
-                    if (rd != 0) gpr[rd] = hi;
-                    break;
-                case 0x11:
-                    hi = gpr[rs];
-                    break;
-                case 0x12:
-                    if (rd != 0) gpr[rd] = lo;
-                    break;
-                case 0x13:
-                    lo = gpr[rs];
-                    break;
+                case 0x00: if (rd != 0) gpr[rd] = gpr[rt] << sa; break;
+                case 0x02: if (rd != 0) gpr[rd] = gpr[rt] >> sa; break;
+                case 0x03: if (rd != 0) gpr[rd] = static_cast<uint32_t>(static_cast<int32_t>(gpr[rt]) >> sa); break;
+                case 0x04: if (rd != 0) gpr[rd] = gpr[rt] << (gpr[rs] & 0x1Fu); break;
+                case 0x06: if (rd != 0) gpr[rd] = gpr[rt] >> (gpr[rs] & 0x1Fu); break;
+                case 0x07: if (rd != 0) gpr[rd] = static_cast<uint32_t>(static_cast<int32_t>(gpr[rt]) >> (gpr[rs] & 0x1Fu)); break;
+                case 0x08: nextPc = gpr[rs]; break;
+                case 0x09: if (rd != 0) gpr[rd] = nextPc + 4; nextPc = gpr[rs]; break;
+                case 0x10: if (rd != 0) gpr[rd] = hi; break;
+                case 0x11: hi = gpr[rs]; break;
+                case 0x12: if (rd != 0) gpr[rd] = lo; break;
+                case 0x13: lo = gpr[rs]; break;
                 case 0x18: {
                     int64_t prod = static_cast<int64_t>(static_cast<int32_t>(gpr[rs])) *
                                    static_cast<int64_t>(static_cast<int32_t>(gpr[rt]));
@@ -281,44 +295,23 @@ void Ps2Core::stepInstruction() {
                 case 0x1A: {
                     int32_t a = static_cast<int32_t>(gpr[rs]);
                     int32_t b = static_cast<int32_t>(gpr[rt]);
-                    if (b != 0) {
-                        lo = static_cast<uint32_t>(a / b);
-                        hi = static_cast<uint32_t>(a % b);
-                    }
+                    if (b != 0) { lo = static_cast<uint32_t>(a / b); hi = static_cast<uint32_t>(a % b); }
                     break;
                 }
                 case 0x1B: {
-                    if (gpr[rt] != 0) {
-                        lo = gpr[rs] / gpr[rt];
-                        hi = gpr[rs] % gpr[rt];
-                    }
+                    if (gpr[rt] != 0) { lo = gpr[rs] / gpr[rt]; hi = gpr[rs] % gpr[rt]; }
                     break;
                 }
                 case 0x20:
-                case 0x21:
-                    if (rd != 0) gpr[rd] = gpr[rs] + gpr[rt];
-                    break;
+                case 0x21: if (rd != 0) gpr[rd] = gpr[rs] + gpr[rt]; break;
                 case 0x22:
-                case 0x23:
-                    if (rd != 0) gpr[rd] = gpr[rs] - gpr[rt];
-                    break;
-                case 0x24:
-                    if (rd != 0) gpr[rd] = gpr[rs] & gpr[rt];
-                    break;
-                case 0x25:
-                    if (rd != 0) gpr[rd] = gpr[rs] | gpr[rt];
-                    break;
-                case 0x26:
-                    if (rd != 0) gpr[rd] = gpr[rs] ^ gpr[rt];
-                    break;
-                case 0x27:
-                    if (rd != 0) gpr[rd] = ~(gpr[rs] | gpr[rt]);
-                    break;
-                case 0x2A:
-                    if (rd != 0) gpr[rd] = (static_cast<int32_t>(gpr[rs]) < static_cast<int32_t>(gpr[rt])) ? 1u : 0u;
-                    break;
-                default:
-                    break;
+                case 0x23: if (rd != 0) gpr[rd] = gpr[rs] - gpr[rt]; break;
+                case 0x24: if (rd != 0) gpr[rd] = gpr[rs] & gpr[rt]; break;
+                case 0x25: if (rd != 0) gpr[rd] = gpr[rs] | gpr[rt]; break;
+                case 0x26: if (rd != 0) gpr[rd] = gpr[rs] ^ gpr[rt]; break;
+                case 0x27: if (rd != 0) gpr[rd] = ~(gpr[rs] | gpr[rt]); break;
+                case 0x2A: if (rd != 0) gpr[rd] = (static_cast<int32_t>(gpr[rs]) < static_cast<int32_t>(gpr[rt])) ? 1u : 0u; break;
+                default: break;
             }
             break;
         }
@@ -328,88 +321,40 @@ void Ps2Core::stepInstruction() {
             bool take = ((rt == 0x00 || rt == 0x10) && v < 0) ||
                         ((rt == 0x01 || rt == 0x11) && v >= 0);
             if (link) gpr[31] = nextPc + 4;
-            if (take) {
-                nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
-            }
+            if (take) nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
             break;
         }
-        case 0x02:
-            nextPc = (nextPc & 0xF0000000u) | (target << 2);
-            break;
-        case 0x03:
-            gpr[31] = nextPc + 4;
-            nextPc = (nextPc & 0xF0000000u) | (target << 2);
-            break;
+        case 0x02: nextPc = (nextPc & 0xF0000000u) | (target << 2); break;
+        case 0x03: gpr[31] = nextPc + 4; nextPc = (nextPc & 0xF0000000u) | (target << 2); break;
         case 0x04:
-            if (gpr[rs] == gpr[rt]) {
-                nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
-            }
-            break;
+        case 0x14: if (gpr[rs] == gpr[rt]) nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2)); break;
         case 0x05:
-            if (gpr[rs] != gpr[rt]) {
-                nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
-            }
-            break;
-        case 0x06:
-            if (static_cast<int32_t>(gpr[rs]) <= 0) {
-                nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
-            }
-            break;
-        case 0x07:
-            if (static_cast<int32_t>(gpr[rs]) > 0) {
-                nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
-            }
-            break;
+        case 0x15: if (gpr[rs] != gpr[rt]) nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2)); break;
+        case 0x06: if (static_cast<int32_t>(gpr[rs]) <= 0) nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2)); break;
+        case 0x07: if (static_cast<int32_t>(gpr[rs]) > 0) nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2)); break;
         case 0x08:
-        case 0x09:
-            if (rt != 0) gpr[rt] = static_cast<uint32_t>(static_cast<int32_t>(gpr[rs]) + simm);
+        case 0x09: if (rt != 0) gpr[rt] = static_cast<uint32_t>(static_cast<int32_t>(gpr[rs]) + simm); break;
+        case 0x0A: if (rt != 0) gpr[rt] = (static_cast<int32_t>(gpr[rs]) < simm) ? 1u : 0u; break;
+        case 0x0B: if (rt != 0) gpr[rt] = (gpr[rs] < static_cast<uint32_t>(simm)) ? 1u : 0u; break;
+        case 0x0C: if (rt != 0) gpr[rt] = gpr[rs] & uimm; break;
+        case 0x0D: if (rt != 0) gpr[rt] = gpr[rs] | uimm; break;
+        case 0x0E: if (rt != 0) gpr[rt] = gpr[rs] ^ uimm; break;
+        case 0x0F: if (rt != 0) gpr[rt] = uimm << 16; break;
+        case 0x10:
+            if (rs == 0x00 && rt != 0) gpr[rt] = cop0[rd];
+            else if (rs == 0x04) cop0[rd] = gpr[rt];
             break;
-        case 0x0A:
-            if (rt != 0) gpr[rt] = (static_cast<int32_t>(gpr[rs]) < simm) ? 1u : 0u;
-            break;
-        case 0x0B:
-            if (rt != 0) gpr[rt] = (gpr[rs] < static_cast<uint32_t>(simm)) ? 1u : 0u;
-            break;
-        case 0x0C:
-            if (rt != 0) gpr[rt] = gpr[rs] & uimm;
-            break;
-        case 0x0D:
-            if (rt != 0) gpr[rt] = gpr[rs] | uimm;
-            break;
-        case 0x0E:
-            if (rt != 0) gpr[rt] = gpr[rs] ^ uimm;
-            break;
-        case 0x0F:
-            if (rt != 0) gpr[rt] = uimm << 16;
-            break;
-        case 0x10: {
-            if (rs == 0x00 && rt != 0) {
-                gpr[rt] = cop0[rd];
-            } else if (rs == 0x04) {
-                cop0[rd] = gpr[rt];
-            }
-            break;
-        }
         case 0x11: {
-            if (rs == 0x00 && rt != 0) {
-                gpr[rt] = fpr[rd];
-            } else if (rs == 0x04) {
-                fpr[rd] = gpr[rt];
-            } else if (rs == 0x02 && rt != 0) {
-                gpr[rt] = (rd == 31) ? fcr31 : 0u;
-            } else if (rs == 0x06 && rd == 31) {
-                fcr31 = gpr[rt];
-            } else if (rs == 0x08) {
+            if (rs == 0x00 && rt != 0) gpr[rt] = fpr[rd];
+            else if (rs == 0x04) fpr[rd] = gpr[rt];
+            else if (rs == 0x02 && rt != 0) gpr[rt] = (rd == 31) ? fcr31 : 0u;
+            else if (rs == 0x06 && rd == 31) fcr31 = gpr[rt];
+            else if (rs == 0x08) {
                 bool cond = (rt == 0) ? !fpuCond : fpuCond;
-                if (cond) {
-                    nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
-                }
+                if (cond) nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
             } else if (rs == 0x10) {
-                uint32_t fd = sa;
-                uint32_t fs = rd;
-                uint32_t ft = rt;
-                float a = bitsToFloat(fpr[fs]);
-                float b = bitsToFloat(fpr[ft]);
+                uint32_t fd = sa, fs = rd, ft = rt;
+                float a = bitsToFloat(fpr[fs]), b = bitsToFloat(fpr[ft]);
                 switch (funct) {
                     case 0x00: fpr[fd] = floatToBits(a + b); break;
                     case 0x01: fpr[fd] = floatToBits(a - b); break;
@@ -419,105 +364,58 @@ void Ps2Core::stepInstruction() {
                     case 0x05: fpr[fd] = floatToBits(std::fabs(a)); break;
                     case 0x06: fpr[fd] = fpr[fs]; break;
                     case 0x07: fpr[fd] = floatToBits(-a); break;
-                    case 0x0C: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(std::round(a))); break; // ROUND.W.S
-                    case 0x0D: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(std::trunc(a))); break; // TRUNC.W.S
-                    case 0x0E: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(std::ceil(a)));  break; // CEIL.W.S
-                    case 0x0F: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(std::floor(a))); break; // FLOOR.W.S
+                    case 0x0C: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(std::round(a))); break;
+                    case 0x0D: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(std::trunc(a))); break;
+                    case 0x0E: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(std::ceil(a))); break;
+                    case 0x0F: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(std::floor(a))); break;
                     case 0x24: fpr[fd] = static_cast<uint32_t>(static_cast<int32_t>(a)); break;
+                    case 0x25: {
+                        int64_t lv = static_cast<int64_t>(std::llround(a));
+                        fpr[fd] = static_cast<uint32_t>(lv & 0xFFFFFFFFULL);
+                        if (fd + 1 < 32) fpr[fd + 1] = static_cast<uint32_t>((lv >> 32) & 0xFFFFFFFFULL);
+                        break;
+                    }
                     case 0x32: fpuCond = (a == b); break;
-                    case 0x3C: fpuCond = (a < b);  break;
+                    case 0x3C: fpuCond = (a < b); break;
                     case 0x3E: fpuCond = (a <= b); break;
                     default: break;
                 }
-            } else if (rs == 0x14) {
-                uint32_t fd = sa;
-                uint32_t fs = rd;
-                if (funct == 0x20) {
-                    int32_t iv = static_cast<int32_t>(fpr[fs]);
-                    fpr[fd] = floatToBits(static_cast<float>(iv));
-                }
+            } else if (rs == 0x14 && funct == 0x20) {
+                fpr[sa] = floatToBits(static_cast<float>(static_cast<int32_t>(fpr[rd])));
+            } else if (rs == 0x15 && funct == 0x20) {
+                uint64_t loP = fpr[rd], hiP = (rd + 1 < 32) ? fpr[rd + 1] : 0ULL;
+                fpr[sa] = floatToBits(static_cast<float>(static_cast<int64_t>(loP | (hiP << 32))));
             }
             break;
         }
-        case 0x14:
-            if (gpr[rs] == gpr[rt]) {
-                nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
-            }
-            break;
-        case 0x15:
-            if (gpr[rs] != gpr[rt]) {
-                nextPc = static_cast<uint32_t>(static_cast<int32_t>(nextPc) + (simm << 2));
-            }
-            break;
-        case 0x20:
-            if (rt != 0) gpr[rt] = static_cast<uint32_t>(static_cast<int8_t>(read8(effAddr)));
-            break;
-        case 0x21:
-            if (rt != 0) gpr[rt] = static_cast<uint32_t>(static_cast<int16_t>(read16(effAddr)));
-            break;
-        case 0x22: {
-            if (rt != 0) {
-                uint32_t shift = (effAddr & 3u) * 8u;
-                uint32_t word = read32(effAddr & ~3u);
-                uint32_t mask = 0xFFFFFFFFu << shift;
-                gpr[rt] = (gpr[rt] & ~mask) | ((word << shift) & mask);
-            }
-            break;
-        }
+        case 0x20: if (rt != 0) gpr[rt] = static_cast<uint32_t>(static_cast<int8_t>(read8(effAddr))); break;
+        case 0x21: if (rt != 0) gpr[rt] = static_cast<uint32_t>(static_cast<int16_t>(read16(effAddr))); break;
+        case 0x22: if (rt != 0) {
+            uint32_t sh = (effAddr & 3u) * 8u, w = read32(effAddr & ~3u), m = 0xFFFFFFFFu << sh;
+            gpr[rt] = (gpr[rt] & ~m) | ((w << sh) & m);
+        } break;
         case 0x23:
-            if (rt != 0) gpr[rt] = read32(effAddr);
-            break;
-        case 0x24:
-            if (rt != 0) gpr[rt] = static_cast<uint32_t>(read8(effAddr));
-            break;
-        case 0x25:
-            if (rt != 0) gpr[rt] = static_cast<uint32_t>(read16(effAddr));
-            break;
-        case 0x26: {
-            if (rt != 0) {
-                uint32_t shift = (3u - (effAddr & 3u)) * 8u;
-                uint32_t word = read32(effAddr & ~3u);
-                uint32_t mask = 0xFFFFFFFFu >> shift;
-                gpr[rt] = (gpr[rt] & ~mask) | ((word >> shift) & mask);
-            }
-            break;
-        }
-        case 0x27:
-            if (rt != 0) gpr[rt] = read32(effAddr);
-            break;
-        case 0x28:
-            write8(effAddr, static_cast<uint8_t>(gpr[rt] & 0xFFu));
-            break;
-        case 0x29:
-            write16(effAddr, static_cast<uint16_t>(gpr[rt] & 0xFFFFu));
-            break;
+        case 0x27: if (rt != 0) gpr[rt] = read32(effAddr); break;
+        case 0x24: if (rt != 0) gpr[rt] = static_cast<uint32_t>(read8(effAddr)); break;
+        case 0x25: if (rt != 0) gpr[rt] = static_cast<uint32_t>(read16(effAddr)); break;
+        case 0x26: if (rt != 0) {
+            uint32_t sh = (3u - (effAddr & 3u)) * 8u, w = read32(effAddr & ~3u), m = 0xFFFFFFFFu >> sh;
+            gpr[rt] = (gpr[rt] & ~m) | ((w >> sh) & m);
+        } break;
+        case 0x28: write8(effAddr, static_cast<uint8_t>(gpr[rt] & 0xFFu)); break;
+        case 0x29: write16(effAddr, static_cast<uint16_t>(gpr[rt] & 0xFFFFu)); break;
         case 0x2A: {
-            uint32_t shift = (effAddr & 3u) * 8u;
-            uint32_t aligned = effAddr & ~3u;
-            uint32_t word = read32(aligned);
-            uint32_t mask = 0xFFFFFFFFu >> shift;
-            write32(aligned, (word & ~mask) | ((gpr[rt] >> shift) & mask));
-            break;
-        }
-        case 0x2B:
-            write32(effAddr, gpr[rt]);
-            break;
+            uint32_t sh = (effAddr & 3u) * 8u, al = effAddr & ~3u, w = read32(al), m = 0xFFFFFFFFu >> sh;
+            write32(al, (w & ~m) | ((gpr[rt] >> sh) & m));
+        } break;
+        case 0x2B: write32(effAddr, gpr[rt]); break;
         case 0x2E: {
-            uint32_t shift = (3u - (effAddr & 3u)) * 8u;
-            uint32_t aligned = effAddr & ~3u;
-            uint32_t word = read32(aligned);
-            uint32_t mask = 0xFFFFFFFFu << shift;
-            write32(aligned, (word & ~mask) | ((gpr[rt] << shift) & mask));
-            break;
-        }
-        case 0x31:
-            fpr[rt] = read32(effAddr);
-            break;
-        case 0x39:
-            write32(effAddr, fpr[rt]);
-            break;
-        default:
-            break;
+            uint32_t sh = (3u - (effAddr & 3u)) * 8u, al = effAddr & ~3u, w = read32(al), m = 0xFFFFFFFFu << sh;
+            write32(al, (w & ~m) | ((gpr[rt] << sh) & m));
+        } break;
+        case 0x31: fpr[rt] = read32(effAddr); break;
+        case 0x39: write32(effAddr, fpr[rt]); break;
+        default: break;
     }
 
     gpr[0] = 0;
@@ -535,9 +433,7 @@ std::string Ps2Core::stepFrame() {
     uint32_t boxColor = (padMask != 0) ? 0xFF22CC66u : 0xFF3388EEu;
     drawGsRect(boxX, 90, 40, 40, boxColor);
 
-    for (int i = 0; i < 128; ++i) {
-        stepInstruction();
-    }
+    for (int i = 0; i < 128; ++i) stepInstruction();
 
     std::ostringstream out;
     out << "Frame: " << frameCount
@@ -558,7 +454,8 @@ std::string Ps2Core::getStatus() const {
         << " | Oyun: " << loadedRomName
         << " | ELF: " << (elfDetected ? "Var" : "Yok");
     if (elfDetected) {
-        out << " (0x" << std::hex << elfEntry << std::dec << ")";
+        out << " (0x" << std::hex << elfEntry << std::dec
+            << ", Seg:" << elfLoadedSegments << ")";
     }
     out << " | " << bootExecutable
         << " | VK: " << (vulkanReady ? "Hazir" : "Hazir Degil");

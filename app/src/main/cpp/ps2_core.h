@@ -4,9 +4,9 @@
 #include <vector>
 
 struct Ps2Settings {
-    int internalScale = 2;      // 1x, 2x, 3x
-    int fpsCap = 60;            // 30, 60, 120
-    bool vulkanEnabled = true;  // Xclipse 940 / Vulkan flag
+    int internalScale = 2;
+    int fpsCap = 60;
+    bool vulkanEnabled = true;
     bool frameGenEnabled = false;
 };
 
@@ -33,23 +33,23 @@ private:
     void clearGsFramebuffer(uint32_t rgba);
     void drawGsRect(int x0, int y0, int w, int h, uint32_t rgba);
     std::string parseSystemCnfFromIso(const std::string& path) const;
-    bool scanElfInBuffer(const std::string& buf, uint32_t& outEntry) const;
+    bool scanAndLoadElfInBuffer(const std::string& buf, uint32_t& outEntry, uint32_t& outLoadedSegs);
 
     static constexpr int GS_W = 320;
     static constexpr int GS_H = 240;
 
-    std::vector<uint8_t> eeRam;     // 32 MB Emotion Engine RAM
-    std::vector<uint8_t> iopRam;    // 2 MB I/O Processor RAM
-    std::vector<uint8_t> biosRom;   // BIOS image
-    std::vector<uint32_t> gsFb;     // 320x240 RGBA framebuffer
-    uint32_t gpr[32]{};             // MIPS R5900 general purpose registers
-    uint32_t cop0[32]{};            // COP0 system control registers
-    uint32_t fpr[32]{};             // COP1 / FPU raw 32-bit registers
-    uint32_t fcr31 = 0;             // FPU control/status register
-    bool fpuCond = false;           // FPU condition flag for BC1F/BC1T
+    std::vector<uint8_t> eeRam;
+    std::vector<uint8_t> iopRam;
+    std::vector<uint8_t> biosRom;
+    std::vector<uint32_t> gsFb;
+    uint32_t gpr[32]{};
+    uint32_t cop0[32]{};
+    uint32_t fpr[32]{};
+    uint32_t fcr31 = 0;
+    bool fpuCond = false;
     uint32_t hi = 0;
     uint32_t lo = 0;
-    uint32_t pc = 0xBFC00000;       // MIPS reset vector
+    uint32_t pc = 0xBFC00000;
     uint32_t intcStat = 0;
     uint64_t frameCount = 0;
     uint64_t instCount = 0;
@@ -64,4 +64,5 @@ private:
     bool vulkanReady = false;
     bool elfDetected = false;
     uint32_t elfEntry = 0;
+    uint32_t elfLoadedSegments = 0;
 };
