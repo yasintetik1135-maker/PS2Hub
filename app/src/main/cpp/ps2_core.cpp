@@ -189,6 +189,18 @@ void Ps2Core::write32(uint32_t addr, uint32_t val) {
     write8(addr + 3, static_cast<uint8_t>((val >> 24) & 0xFFu));
 }
 
+static float bitsToFloat(uint32_t v) {
+    float f = 0.0f;
+    std::memcpy(&f, &v, sizeof(float));
+    return f;
+}
+
+static uint32_t floatToBits(float f) {
+    uint32_t v = 0;
+    std::memcpy(&v, &f, sizeof(float));
+    return v;
+}
+
 void Ps2Core::stepInstruction() {
     uint32_t op = read32(pc);
     uint32_t opcode = (op >> 26) & 0x3Fu;
@@ -369,7 +381,7 @@ void Ps2Core::stepInstruction() {
             }
             break;
         }
-        case 0x11: { // COP1 (FPU): MFC1 (rs=0), MTC1 (rs=4), CFC1 (rs=2), CTC1 (rs=6)
+        case 0x11: {
             if (rs == 0x00 && rt != 0) {
                 gpr[rt] = fpr[rd];
             } else if (rs == 0x04) {
@@ -378,6 +390,20 @@ void Ps2Core::stepInstruction() {
                 gpr[rt] = (rd == 31) ? fcr31 : 0u;
             } else if (rs == 0x06 && rd == 31) {
                 fcr31 = gpr[rt];
+            } else if (rs == 0x10) { // fmt = S (single float)
+                uint32_t fd = sa;
+                uint32_t fs = rd;
+                uint32_t ft = rt;
+                float a = bitsToFloat(fpr[fs]);
+                float b = bitsToFloat(fpr[ft]);
+                switch (funct) {
+                    case 0x00: fpr[fd] = floatToBits(a + b); break; // ADD.S
+                    case 0x01: fpr[fd] = floatToBits(a - b); break; // SUB.S
+                    case 0x02: fpr[fd] = floatToBits(a * b); break; // MUL.S
+                    case 0x03: if (b != 0.0f) fpr[fd] = floatToBits(a / b); break; // DIV.S
+                    case 0x06: fpr[fd] = fpr[fs]; break; // MOV.S
+                    default: break;
+                }
             }
             break;
         }
@@ -452,10 +478,10 @@ void Ps2Core::stepInstruction() {
             write32(aligned, (word & ~mask) | ((gpr[rt] << shift) & mask));
             break;
         }
-        case 0x31: // LWC1
+        case 0x31:
             fpr[rt] = read32(effAddr);
             break;
-        case 0x39: // SWC1
+        case 0x39:
             write32(effAddr, fpr[rt]);
             break;
         default:
