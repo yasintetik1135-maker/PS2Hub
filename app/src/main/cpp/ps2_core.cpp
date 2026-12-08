@@ -86,8 +86,8 @@ void Ps2Core::processGifPacket(uint32_t gifTagLo, uint32_t gifTagHi) {
 void Ps2Core::kickDmaChannel(uint32_t channel, uint32_t qwc) {
     dmaTransferCount++;
     dmacStat |= (1u << (channel & 0xFu));
-    intcStat |= 0x2u; // DMAC interrupt bit
-    if (channel == 2u) { // GIF channel
+    intcStat |= 0x2u;
+    if (channel == 2u) {
         processGifPacket(qwc ? qwc : 1u, 0x10000000u);
     }
 }
@@ -328,6 +328,14 @@ void Ps2Core::stepInstruction() {
                 case 0x07: if (rd != 0) gpr[rd] = static_cast<uint32_t>(static_cast<int32_t>(gpr[rt]) >> (gpr[rs] & 0x1Fu)); break;
                 case 0x08: nextPc = gpr[rs]; break;
                 case 0x09: if (rd != 0) gpr[rd] = nextPc + 4; nextPc = gpr[rs]; break;
+                case 0x0C: // SYSCALL
+                    cop0[14] = pc;
+                    cop0[13] = (8u << 2);
+                    break;
+                case 0x0D: // BREAK
+                    cop0[14] = pc;
+                    cop0[13] = (9u << 2);
+                    break;
                 case 0x10: if (rd != 0) gpr[rd] = hi; break;
                 case 0x11: hi = gpr[rs]; break;
                 case 0x12: if (rd != 0) gpr[rd] = lo; break;
@@ -509,7 +517,7 @@ void Ps2Core::stepInstruction() {
 
 std::string Ps2Core::stepFrame() {
     frameCount++;
-    intcStat ^= 0x1u; // VBlank toggle
+    intcStat ^= 0x1u;
     vuKickCount++;
     kickDmaChannel(2u, 1u);
     clearGsFramebuffer((intcStat & 1u) ? 0xFF182438u : 0xFF101820u);
