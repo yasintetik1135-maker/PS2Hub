@@ -62,6 +62,7 @@ private:
     uint64_t gifTagCount = 0;
     uint64_t vuKickCount = 0;
     uint64_t dmaTransferCount = 0;
+    uint64_t spuSampleCount = 0;
     uint64_t gsDrawnPixels = 0;
     uint32_t padMask = 0;
     Ps2Settings settings;

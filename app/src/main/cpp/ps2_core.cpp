@@ -328,11 +328,11 @@ void Ps2Core::stepInstruction() {
                 case 0x07: if (rd != 0) gpr[rd] = static_cast<uint32_t>(static_cast<int32_t>(gpr[rt]) >> (gpr[rs] & 0x1Fu)); break;
                 case 0x08: nextPc = gpr[rs]; break;
                 case 0x09: if (rd != 0) gpr[rd] = nextPc + 4; nextPc = gpr[rs]; break;
-                case 0x0C: // SYSCALL
+                case 0x0C:
                     cop0[14] = pc;
                     cop0[13] = (8u << 2);
                     break;
-                case 0x0D: // BREAK
+                case 0x0D:
                     cop0[14] = pc;
                     cop0[13] = (9u << 2);
                     break;
@@ -404,6 +404,10 @@ void Ps2Core::stepInstruction() {
         case 0x10:
             if (rs == 0x00 && rt != 0) gpr[rt] = cop0[rd];
             else if (rs == 0x04) cop0[rd] = gpr[rt];
+            else if (rs == 0x18 && funct == 0x18) { // ERET
+                nextPc = cop0[14];
+                cop0[12] &= ~0x2u; // clear EXL
+            }
             break;
         case 0x11: {
             if (rs == 0x00 && rt != 0) gpr[rt] = fpr[rd];
@@ -519,6 +523,7 @@ std::string Ps2Core::stepFrame() {
     frameCount++;
     intcStat ^= 0x1u;
     vuKickCount++;
+    spuSampleCount += 735; // ~44.1 kHz / 60 fps sample step
     kickDmaChannel(2u, 1u);
     clearGsFramebuffer((intcStat & 1u) ? 0xFF182438u : 0xFF101820u);
 
@@ -533,7 +538,7 @@ std::string Ps2Core::stepFrame() {
     out << "Frame: " << frameCount
         << " | Inst: " << instCount
         << " | DMA: " << dmaTransferCount
-        << " | GIF: " << gifPacketCount
+        << " | SPU: " << spuSampleCount
         << " | PC: 0x" << std::hex << pc << std::dec
         << " | VK: " << (vulkanReady ? "OK" : "OFF")
         << " | Scale: " << settings.internalScale << "x"
